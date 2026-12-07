@@ -1,3 +1,4 @@
+mod activity;
 mod layout;
 mod reminder;
 mod tasks;
@@ -306,6 +307,7 @@ pub fn run() {
         })
         .setup(|app| {
             let _ = layout::restore(app.handle());
+            activity::spawn();
             if let Some(window) = app.get_webview_window("main") { let _ = window.set_skip_taskbar(true); }
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let reset = MenuItem::with_id(app, "reset", "Reset position and size", true, None::<&str>)?;
