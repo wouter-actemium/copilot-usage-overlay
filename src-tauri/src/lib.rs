@@ -190,6 +190,54 @@ fn close_window(app: AppHandle) -> Result<(), String> {
     app.get_webview_window("main").ok_or("main window not found")?.hide().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn media_control(action: String) -> Result<(), String> {
+    let key = match action.as_str() {
+        "previous" => 0xB1,
+        "play_pause" => 0xB3,
+        "next" => 0xB0,
+        "volume_down" => 0xAE,
+        "volume_up" => 0xAF,
+        "mute" => 0xAD,
+        _ => return Err("unsupported media action".into()),
+    };
+
+    #[cfg(windows)]
+    unsafe {
+        extern "system" {
+            fn keybd_event(key: u8, scan_code: u8, flags: u32, extra_info: usize);
+        }
+        keybd_event(key, 0, 0, 0);
+        keybd_event(key, 0, 2, 0);
+    }
+
+    #[cfg(not(windows))]
+    let _ = key;
+
+    Ok(())
+}
+
+// True when any app (Spotify, browser, ...) reports active playback to the Windows media session manager.
+#[cfg(windows)]
+fn is_media_playing() -> windows::core::Result<bool> {
+    use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    // Fails harmlessly when the thread is already initialized.
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    for session in Manager::RequestAsync()?.join()?.GetSessions()? {
+        if session.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing { return Ok(true); }
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+async fn media_playing() -> bool {
+    #[cfg(windows)]
+    { tauri::async_runtime::spawn_blocking(|| is_media_playing().unwrap_or(false)).await.unwrap_or(false) }
+    #[cfg(not(windows))]
+    { false }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -284,7 +332,7 @@ pub fn run() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![refresh, close_window, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task])
+        .invoke_handler(tauri::generate_handler![refresh, close_window, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

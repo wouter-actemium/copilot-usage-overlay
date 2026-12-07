@@ -19,6 +19,12 @@
   .btn { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; color: #8b9099; font-size: 14px; }
   .btn:hover { background: #2a2e36; color: #fff; }
   #close:hover { background: #da3633; }
+  #music-toggle.on { color: #58a6ff; background: #252b35; }
+  #music-controls { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 5px 8px; background: #14161a; border-bottom: 1px solid #262a32; }
+  #music-controls.hidden { display: none; }
+  #music-controls .btn { width: 32px; height: 28px; }
+  #music-controls .music-separator { width: 1px; height: 16px; margin: 0 2px; background: #30363d; }
+  .ic { display: block; width: 1.3em; height: 1.3em; background: currentColor; -webkit-mask: var(--src) center / contain no-repeat; mask: var(--src) center / contain no-repeat; }
   .spin { animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   main { flex: 1; min-height: 0; padding: 12px 14px; overflow-y: auto; }
@@ -101,7 +107,8 @@
   .task-main b { font-size: 11px; font-weight: 600; }
   .task-main span { color: #8b9099; font-size: 10px; }
   .task-main:hover b { color: #58a6ff; }
-  .task .btn { flex: none; width: 20px; height: 20px; font-size: 12px; }
+  .task .btn { flex: none; width: 22px; height: 22px; }
+  .task .ic { width: 18px; height: 18px; }
   body { transition: opacity .2s; }
   body.fade.idle { opacity: var(--idle, .15); }
   body.fade.idle.alerting { opacity: 1; }
@@ -124,12 +131,22 @@
 <header>
   <b>Copilot Overlay</b>
   <div class="btns">
-    <div class="btn" id="collapse" data-i18n-title="collapse">▴</div>
-    <div class="btn" id="gear" data-i18n-title="settings">⚙</div>
-    <div class="btn" id="refresh" data-i18n-title="refresh">⟳</div>
-    <div class="btn" id="close" data-i18n-title="close">✕</div>
+    <div class="btn" id="collapse" data-i18n-title="collapse"><i class="ic" style="--src:url(icons/keyboard-arrow-up.svg)"></i></div>
+    <div class="btn" id="music-toggle" data-i18n-title="music_controls"><i class="ic" style="--src:url(icons/music-note.svg)"></i></div>
+    <div class="btn" id="gear" data-i18n-title="settings"><i class="ic" style="--src:url(icons/settings.svg)"></i></div>
+    <div class="btn" id="refresh" data-i18n-title="refresh"><i class="ic" style="--src:url(icons/refresh.svg)"></i></div>
+    <div class="btn" id="close" data-i18n-title="close"><i class="ic" style="--src:url(icons/close.svg)"></i></div>
   </div>
 </header>
+<section id="music-controls" class="hidden" aria-label="Music controls">
+  <div class="btn" data-media-action="previous" data-i18n-title="music_previous"><i class="ic" style="--src:url(icons/skip-previous.svg)"></i></div>
+  <div class="btn" data-media-action="play_pause" data-i18n-title="music_play_pause"><i class="ic" style="--src:url(icons/play-pause.svg)"></i></div>
+  <div class="btn" data-media-action="next" data-i18n-title="music_next"><i class="ic" style="--src:url(icons/skip-next.svg)"></i></div>
+  <span class="music-separator"></span>
+  <div class="btn" data-media-action="volume_down" data-i18n-title="music_volume_down"><i class="ic" style="--src:url(icons/volume-down.svg)"></i></div>
+  <div class="btn" data-media-action="volume_up" data-i18n-title="music_volume_up"><i class="ic" style="--src:url(icons/volume-up.svg)"></i></div>
+  <div class="btn" data-media-action="mute" data-i18n-title="music_mute"><i class="ic" style="--src:url(icons/volume-off.svg)"></i></div>
+</section>
 <nav><div class="on" data-tab="live" data-i18n="tab_live">Live</div><div data-tab="stats" data-i18n="tab_stats">Statistieken</div></nav>
 <main id="live">
   <div class="big" id="big">–</div>
@@ -215,6 +232,8 @@ const pad = (n) => String(n).padStart(2, '0');
 const I18N = {
   nl: {
     refresh: 'Nu vernieuwen', close: 'Sluiten', settings: 'Instellingen', collapse: 'In-/uitklappen',
+    music_controls: 'Muziekbediening', music_previous: 'Vorige nummer', music_play_pause: 'Afspelen / pauzeren',
+    music_next: 'Volgende nummer', music_volume_down: 'Volume lager', music_volume_up: 'Volume hoger', music_mute: 'Dempen',
     open_task: 'Openen', dismiss_task: 'Negeren',
     tab_live: 'Live', tab_stats: 'Statistieken',
     bar_title: 'Streepje = ideaal verbruik tot nu toe, verdeeld over werkdagen',
@@ -244,6 +263,8 @@ const I18N = {
   },
   en: {
     refresh: 'Refresh now', close: 'Close', settings: 'Settings', collapse: 'Collapse / expand',
+    music_controls: 'Music controls', music_previous: 'Previous track', music_play_pause: 'Play / pause',
+    music_next: 'Next track', music_volume_down: 'Volume down', music_volume_up: 'Volume up', music_mute: 'Mute',
     open_task: 'Open', dismiss_task: 'Dismiss',
     tab_live: 'Live', tab_stats: 'Statistics',
     bar_title: 'Marker = ideal usage so far, spread over workdays',
@@ -289,9 +310,11 @@ const dec = (n, p = 1) => (settings.lang === 'nl' ? n.toFixed(p).replace('.', ',
 const dur = (ms) => { const h = Math.floor(ms / 3600000); return h >= 24 ? `${Math.floor(h / 24)}${t('d')} ${h % 24}${t('h')}` : `${h}${t('h')}`; };
 const weekStart = (d) => { const m = new Date(d); m.setHours(0, 0, 0, 0); m.setDate(m.getDate() - ((m.getDay() + 6) % 7)); return m; };
 const rangeSum = (daily, from, days) => Array.from({ length: days }, (_, i) => { const x = new Date(from); x.setDate(x.getDate() + i); return daily[key(x)] || 0; }).reduce((a, b) => a + b, 0);
+const icon = (name) => el('i', { className: 'ic', style: `--src:url(icons/${name}.svg)` });
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
 $('close').onclick = () => invoke('close_window');
+let musicOpen = false;
 let view = 'live';
 let hovering = false;
 let lastState = null;
@@ -314,12 +337,33 @@ function applyMode() {
   document.body.style.setProperty('--border', settings.borderOn ? settings.borderColor : 'transparent');
   document.body.style.setProperty('--glow', `${settings.borderGlow}px`);
   document.body.style.setProperty('--border-o', settings.borderBrightness / 100);
-  $('collapse').textContent = settings.collapsed ? '▾' : '▴';
+  $('collapse').firstElementChild.style.setProperty('--src', `url(icons/${settings.collapsed ? 'keyboard-arrow-down' : 'keyboard-arrow-up'}.svg)`);
   requestAnimationFrame(() => {
-    const height = expanded ? 600 : Math.ceil($('live').scrollHeight + document.querySelector('header').offsetHeight + $('tasks').offsetHeight);
+    const height = expanded ? 600 : Math.ceil($('live').scrollHeight + document.querySelector('header').offsetHeight + $('music-controls').offsetHeight + $('tasks').offsetHeight);
     invoke('resize_window', { height, expanded });
   });
 }
+
+function setMusicOpen(open) {
+  musicOpen = open;
+  $('music-controls').classList.toggle('hidden', !open);
+  $('music-toggle').classList.toggle('on', open);
+  applyMode();
+}
+
+// Opens the strip when playback starts; a manual hide sticks until the next start. Auto-opened strips close when playback stops.
+let musicPlaying = false;
+let musicAutoOpened = false;
+function pollMusic() {
+  invoke('media_playing').then((playing) => {
+    if (playing === musicPlaying) return;
+    musicPlaying = playing;
+    if (playing && !musicOpen) { musicAutoOpened = true; setMusicOpen(true); }
+    else if (!playing && musicAutoOpened) { musicAutoOpened = false; setMusicOpen(false); }
+  }).catch(() => {});
+}
+setInterval(pollMusic, 3000);
+pollMusic();
 
 function applyLang() {
   document.documentElement.lang = settings.lang;
@@ -350,8 +394,8 @@ function renderTasks() {
     const row = el('div', { className: `task${alerting.has(task.id) ? ' alert' : ''}` },
       el('span', { className: 'task-badge', textContent: task.badge }),
       el('div', { className: 'task-main', title: task.title, onclick: open }, el('b', { textContent: task.title }), el('span', { textContent: task.subtitle })),
-      el('div', { className: 'btn', title: t('open_task'), textContent: '↗', onclick: open }),
-      el('div', { className: 'btn', title: t('dismiss_task'), textContent: '✕', onclick: dismiss }));
+      el('div', { className: 'btn', title: t('open_task'), onclick: open }, icon('arrow-outward')),
+      el('div', { className: 'btn', title: t('dismiss_task'), onclick: dismiss }, icon('close')));
     row.onmouseenter = () => {
       if (!alerting.delete(task.id)) return;
       row.classList.remove('alert');
@@ -410,6 +454,10 @@ window.__TAURI__.event.listen('layout-reset', applyMode);
 
 document.querySelectorAll('nav div').forEach((n) => { n.onclick = () => setView(n.dataset.tab); });
 $('gear').onclick = () => setView(view === 'settings' ? 'live' : 'settings');
+$('music-toggle').onclick = () => { musicAutoOpened = false; setMusicOpen(!musicOpen); };
+document.querySelectorAll('[data-media-action]').forEach((button) => {
+  button.onclick = () => invoke('media_control', { action: button.dataset.mediaAction }).catch(showError);
+});
 $('collapse').onclick = () => { settings.collapsed = !settings.collapsed; save(); applyMode(); };
 $('refresh').onclick = () => {
   $('refresh').classList.add('spin');
