@@ -19,6 +19,7 @@
   .btn { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; color: #8b9099; font-size: 14px; }
   .btn:hover { background: #2a2e36; color: #fff; }
   #close:hover { background: #da3633; }
+  #caffeine-toggle.on { color: #f0883e; background: #2d2218; }
   #music-toggle.on { color: #58a6ff; background: #252b35; }
   #music-controls { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 5px 8px; background: #14161a; border-bottom: 1px solid #262a32; }
   #music-controls.hidden { display: none; }
@@ -132,6 +133,7 @@
   <b>Copilot Overlay</b>
   <div class="btns">
     <div class="btn" id="collapse" data-i18n-title="collapse"><i class="ic" style="--src:url(icons/keyboard-arrow-up.svg)"></i></div>
+    <div class="btn" id="caffeine-toggle" data-i18n-title="caffeine"><i class="ic" style="--src:url(icons/coffee.svg)"></i></div>
     <div class="btn" id="music-toggle" data-i18n-title="music_controls"><i class="ic" style="--src:url(icons/music-note.svg)"></i></div>
     <div class="btn" id="gear" data-i18n-title="settings"><i class="ic" style="--src:url(icons/settings.svg)"></i></div>
     <div class="btn" id="refresh" data-i18n-title="refresh"><i class="ic" style="--src:url(icons/refresh.svg)"></i></div>
@@ -232,6 +234,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const I18N = {
   nl: {
     refresh: 'Nu vernieuwen', close: 'Sluiten', settings: 'Instellingen', collapse: 'In-/uitklappen',
+    caffeine: 'Wakker houden (geen slaapstand, vergrendeling of Teams-afwezig)',
     music_controls: 'Muziekbediening', music_previous: 'Vorige nummer', music_play_pause: 'Afspelen / pauzeren',
     music_next: 'Volgende nummer', music_volume_down: 'Volume lager', music_volume_up: 'Volume hoger', music_mute: 'Dempen',
     open_task: 'Openen', dismiss_task: 'Negeren',
@@ -263,6 +266,7 @@ const I18N = {
   },
   en: {
     refresh: 'Refresh now', close: 'Close', settings: 'Settings', collapse: 'Collapse / expand',
+    caffeine: 'Keep awake (no sleep, lock or Teams away)',
     music_controls: 'Music controls', music_previous: 'Previous track', music_play_pause: 'Play / pause',
     music_next: 'Next track', music_volume_down: 'Volume down', music_volume_up: 'Volume up', music_mute: 'Mute',
     open_task: 'Open', dismiss_task: 'Dismiss',
@@ -354,15 +358,18 @@ function setMusicOpen(open) {
 // Opens the strip when playback starts; a manual hide sticks until the next start. Auto-opened strips close when playback stops.
 let musicPlaying = false;
 let musicAutoOpened = false;
+let musicPollInFlight = false;
 function pollMusic() {
+  if (musicPollInFlight) return;
+  musicPollInFlight = true;
   invoke('media_playing').then((playing) => {
     if (playing === musicPlaying) return;
     musicPlaying = playing;
     if (playing && !musicOpen) { musicAutoOpened = true; setMusicOpen(true); }
     else if (!playing && musicAutoOpened) { musicAutoOpened = false; setMusicOpen(false); }
-  }).catch(() => {});
+  }).catch(() => {}).finally(() => { musicPollInFlight = false; });
 }
-setInterval(pollMusic, 3000);
+setInterval(pollMusic, 10000);
 pollMusic();
 
 function applyLang() {
@@ -454,6 +461,10 @@ window.__TAURI__.event.listen('layout-reset', applyMode);
 
 document.querySelectorAll('nav div').forEach((n) => { n.onclick = () => setView(n.dataset.tab); });
 $('gear').onclick = () => setView(view === 'settings' ? 'live' : 'settings');
+$('caffeine-toggle').onclick = () => {
+  const on = !$('caffeine-toggle').classList.contains('on');
+  invoke('set_caffeine', { enabled: on }).then(() => $('caffeine-toggle').classList.toggle('on', on)).catch(showError);
+};
 $('music-toggle').onclick = () => { musicAutoOpened = false; setMusicOpen(!musicOpen); };
 document.querySelectorAll('[data-media-action]').forEach((button) => {
   button.onclick = () => invoke('media_control', { action: button.dataset.mediaAction }).catch(showError);

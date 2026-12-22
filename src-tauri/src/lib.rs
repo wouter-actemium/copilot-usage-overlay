@@ -1,4 +1,5 @@
 mod activity;
+mod caffeine;
 mod layout;
 mod reminder;
 mod tasks;
@@ -192,6 +193,11 @@ fn close_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_caffeine(enabled: bool) {
+    caffeine::set_enabled(enabled);
+}
+
+#[tauri::command]
 fn media_control(action: String) -> Result<(), String> {
     let key = match action.as_str() {
         "previous" => 0xB1,
@@ -308,6 +314,7 @@ pub fn run() {
         .setup(|app| {
             let _ = layout::restore(app.handle());
             activity::spawn();
+            caffeine::spawn();
             if let Some(window) = app.get_webview_window("main") { let _ = window.set_skip_taskbar(true); }
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let reset = MenuItem::with_id(app, "reset", "Reset position and size", true, None::<&str>)?;
@@ -334,7 +341,7 @@ pub fn run() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![refresh, close_window, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task])
+        .invoke_handler(tauri::generate_handler![refresh, close_window, set_caffeine, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
