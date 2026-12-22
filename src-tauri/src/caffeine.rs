@@ -8,7 +8,7 @@ use std::{
 };
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
-const TICK: Duration = Duration::from_secs(30);
+const TICK: Duration = Duration::from_secs(5);
 
 #[cfg(windows)]
 fn apply(active: bool) {
@@ -46,7 +46,8 @@ pub fn spawn() {
     thread::spawn(|| {
         let mut was_active = false;
         loop {
-            let active = ENABLED.load(Ordering::SeqCst);
+            // Paused while the computer is locked, resumed automatically on unlock.
+            let active = ENABLED.load(Ordering::SeqCst) && !crate::away::is_locked();
             if active {
                 apply(true);
                 nudge_input();

@@ -23,6 +23,11 @@
   #music-toggle.on { color: #58a6ff; background: #252b35; }
   #music-controls { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 5px 8px; background: #14161a; border-bottom: 1px solid #262a32; }
   #music-controls.hidden { display: none; }
+  #note-bar { padding: 5px 8px; background: #14161a; border-bottom: 1px solid #262a32; }
+  #note-bar.hidden { display: none; }
+  #note-input { box-sizing: border-box; width: 100%; background: #1b1e24; color: #e6e8eb; border: 1px solid #30363d; border-radius: 4px; padding: 4px 6px; font: inherit; user-select: text; }
+  #note-input.fail { border-color: #f85149; }
+  #note-toggle.on { color: #58a6ff; background: #252b35; }
   #music-controls .btn { width: 32px; height: 28px; }
   #music-controls .music-separator { width: 1px; height: 16px; margin: 0 2px; background: #30363d; }
   .ic { display: block; width: 1.3em; height: 1.3em; background: currentColor; -webkit-mask: var(--src) center / contain no-repeat; mask: var(--src) center / contain no-repeat; }
@@ -134,12 +139,14 @@
   <div class="btns">
     <div class="btn" id="collapse" data-i18n-title="collapse"><i class="ic" style="--src:url(icons/keyboard-arrow-up.svg)"></i></div>
     <div class="btn" id="caffeine-toggle" data-i18n-title="caffeine"><i class="ic" style="--src:url(icons/coffee.svg)"></i></div>
+    <div class="btn" id="note-toggle" data-i18n-title="note"><i class="ic" style="--src:url(icons/edit.svg)"></i></div>
     <div class="btn" id="music-toggle" data-i18n-title="music_controls"><i class="ic" style="--src:url(icons/music-note.svg)"></i></div>
     <div class="btn" id="gear" data-i18n-title="settings"><i class="ic" style="--src:url(icons/settings.svg)"></i></div>
     <div class="btn" id="refresh" data-i18n-title="refresh"><i class="ic" style="--src:url(icons/refresh.svg)"></i></div>
     <div class="btn" id="close" data-i18n-title="close"><i class="ic" style="--src:url(icons/close.svg)"></i></div>
   </div>
 </header>
+<section id="note-bar" class="hidden"><input type="text" id="note-input" data-i18n-placeholder="note_placeholder" autocomplete="off"></section>
 <section id="music-controls" class="hidden" aria-label="Music controls">
   <div class="btn" data-media-action="previous" data-i18n-title="music_previous"><i class="ic" style="--src:url(icons/skip-previous.svg)"></i></div>
   <div class="btn" data-media-action="play_pause" data-i18n-title="music_play_pause"><i class="ic" style="--src:url(icons/play-pause.svg)"></i></div>
@@ -222,6 +229,7 @@
   <div id="set-sources"></div>
   <label class="row"><span data-i18n="set_trm_schedule">TRM-herinnering</span><input type="text" id="set-trm-schedule" placeholder="11:30, 15:30"></label>
   <label class="row"><span data-i18n="set_trm_hours">Werkuren</span><input type="text" id="set-trm-hours" placeholder="08:00-17:00"></label>
+  <label class="row"><span data-i18n="set_colleagues">Collega's (voor afwezigheid)</span><input type="text" id="set-colleagues" placeholder="Jan, Piet"></label>
 </main>
 <footer><span class="muted" id="upd"></span><span id="terr"></span><span id="err"></span></footer>
 <section id="tasks" class="hidden"><div id="task-list"></div></section>
@@ -234,6 +242,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const I18N = {
   nl: {
     refresh: 'Nu vernieuwen', close: 'Sluiten', settings: 'Instellingen', collapse: 'In-/uitklappen',
+    note: 'Notitie toevoegen aan ActivityWatch', note_placeholder: 'Notitie + Enter',
     caffeine: 'Wakker houden (geen slaapstand, vergrendeling of Teams-afwezig)',
     music_controls: 'Muziekbediening', music_previous: 'Vorige nummer', music_play_pause: 'Afspelen / pauzeren',
     music_next: 'Volgende nummer', music_volume_down: 'Volume lager', music_volume_up: 'Volume hoger', music_mute: 'Dempen',
@@ -261,11 +270,12 @@ const I18N = {
     set_fade: 'Transparant tot hover', set_idle: 'Zichtbaarheid in rust', set_border: 'Randkleur', set_glow: 'Gloed', set_bright: 'Helderheid rand',
     set_tasks: 'Taken tonen', set_alert: 'Nieuwe taak laten oplichten',
     set_sources: 'Bronnen', src_github: 'GitHub pull requests', src_azuredevops: 'Azure DevOps pull requests', src_teams: 'Ongelezen Teams-berichten', src_trm: 'TRM-uren invullen',
-    set_trm_schedule: 'TRM-herinnering (11:30, 15:30, elk uur, om de 90 min)', set_trm_hours: 'Werkuren (werkdagen)',
+    set_trm_schedule: 'TRM-herinnering (11:30, 15:30, elk uur, om de 90 min)', set_trm_hours: 'Werkuren (werkdagen)', set_colleagues: 'Collega\'s (afwezigheid, kommagescheiden)',
     set_budget: 'Dagbudget gebaseerd op', budget_remaining: 'Resterende werkdagen', budget_total: 'Totaal werkdagen',
   },
   en: {
     refresh: 'Refresh now', close: 'Close', settings: 'Settings', collapse: 'Collapse / expand',
+    note: 'Add a note to ActivityWatch', note_placeholder: 'Note + Enter',
     caffeine: 'Keep awake (no sleep, lock or Teams away)',
     music_controls: 'Music controls', music_previous: 'Previous track', music_play_pause: 'Play / pause',
     music_next: 'Next track', music_volume_down: 'Volume down', music_volume_up: 'Volume up', music_mute: 'Mute',
@@ -293,7 +303,7 @@ const I18N = {
     set_fade: 'Transparent until hovered', set_idle: 'Idle visibility', set_border: 'Border color', set_glow: 'Glow', set_bright: 'Border brightness',
     set_tasks: 'Show tasks', set_alert: 'Flash new tasks until hovered',
     set_sources: 'Sources', src_github: 'GitHub pull requests', src_azuredevops: 'Azure DevOps pull requests', src_teams: 'Unread Teams messages', src_trm: 'Remind to log hours in TRM',
-    set_trm_schedule: 'TRM reminder (11:30, 15:30, hourly, every 90 min)', set_trm_hours: 'Working hours (weekdays)',
+    set_trm_schedule: 'TRM reminder (11:30, 15:30, hourly, every 90 min)', set_trm_hours: 'Working hours (weekdays)', set_colleagues: 'Coworkers (away popup, comma-separated)',
     set_budget: 'Daily budget based on', budget_remaining: 'Remaining workdays', budget_total: 'Total workdays',
   },
 };
@@ -343,9 +353,16 @@ function applyMode() {
   document.body.style.setProperty('--border-o', settings.borderBrightness / 100);
   $('collapse').firstElementChild.style.setProperty('--src', `url(icons/${settings.collapsed ? 'keyboard-arrow-down' : 'keyboard-arrow-up'}.svg)`);
   requestAnimationFrame(() => {
-    const height = expanded ? 600 : Math.ceil($('live').scrollHeight + document.querySelector('header').offsetHeight + $('music-controls').offsetHeight + $('tasks').offsetHeight);
+    const height = expanded ? 600 : Math.ceil($('live').scrollHeight + document.querySelector('header').offsetHeight + $('note-bar').offsetHeight + $('music-controls').offsetHeight + $('tasks').offsetHeight);
     invoke('resize_window', { height, expanded });
   });
+}
+
+function setNoteOpen(open) {
+  $('note-bar').classList.toggle('hidden', !open);
+  $('note-toggle').classList.toggle('on', open);
+  if (open) $('note-input').focus();
+  applyMode();
 }
 
 function setMusicOpen(open) {
@@ -375,6 +392,7 @@ pollMusic();
 function applyLang() {
   document.documentElement.lang = settings.lang;
   document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = t(n.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((n) => { n.placeholder = t(n.dataset.i18nPlaceholder); });
   document.querySelectorAll('[data-i18n-title]').forEach((n) => { n.title = t(n.dataset.i18nTitle); });
   document.querySelectorAll('[data-i18n-aria]').forEach((n) => n.setAttribute('aria-label', t(n.dataset.i18nAria)));
   if (lastState) renderState(lastState);
@@ -461,6 +479,12 @@ window.__TAURI__.event.listen('layout-reset', applyMode);
 
 document.querySelectorAll('nav div').forEach((n) => { n.onclick = () => setView(n.dataset.tab); });
 $('gear').onclick = () => setView(view === 'settings' ? 'live' : 'settings');
+$('note-toggle').onclick = () => setNoteOpen($('note-bar').classList.contains('hidden'));
+$('note-input').onkeydown = (e) => {
+  if (e.key === 'Escape') return setNoteOpen(false);
+  if (e.key !== 'Enter' || !e.target.value.trim()) return;
+  invoke('log_note', { text: e.target.value }).then(() => { e.target.value = ''; e.target.classList.remove('fail'); setNoteOpen(false); }).catch((err) => { e.target.classList.add('fail'); showError(err); });
+};
 $('caffeine-toggle').onclick = () => {
   const on = !$('caffeine-toggle').classList.contains('on');
   invoke('set_caffeine', { enabled: on }).then(() => $('caffeine-toggle').classList.toggle('on', on)).catch(showError);
@@ -495,6 +519,7 @@ const syncControls = () => {
   $('set-alert').checked = settings.taskAlert;
   $('set-trm-schedule').value = settings.trmSchedule;
   $('set-trm-hours').value = settings.trmHours;
+invoke('away_colleagues').then((names) => { $('set-colleagues').value = names.join(', '); }).catch(showError);
   $('set-sources').replaceChildren(...SOURCES.map((id) => {
     const box = el('input', { type: 'checkbox', checked: sourceEnabled(id) });
     box.onchange = () => {
@@ -528,6 +553,10 @@ $('set-alert').onchange = (e) => {
   if (!settings.taskAlert) { alerting.clear(); setTasks(tasks); }
 };
 $('set-trm-schedule').onchange = (e) => { settings.trmSchedule = e.target.value.trim(); save(); syncLocal(); };
+$('set-colleagues').onchange = (e) => {
+  const names = [...new Set(e.target.value.split(',').map((n) => n.trim()).filter(Boolean))];
+  invoke('away_set_colleagues', { names }).then(() => { e.target.value = names.join(', '); }).catch(showError);
+};
 $('set-trm-hours').onchange = (e) => { settings.trmHours = e.target.value.trim(); save(); syncLocal(); };
 
 function showError(error) {

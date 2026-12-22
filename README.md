@@ -42,7 +42,22 @@ Secrets are read from environment variables or a `.env` file in the working dire
 | `AZURE_DEVOPS_PROJECTS` | Optional list of projects to limit the search to |
 | `TRM_PATH` | Optional path of the app opened by the TRM reminder |
 
+| `NOTION_TOKEN` | Notion integration token, enables the flagged mail sync |
+| `NOTION_DATABASE_ID` | Notion database that receives the to-dos (share it with the integration) |
+| `FLAGGED_MAILS_XLSX` | Optional path of the flagged mail list (default `%OneDriveCommercial%\Documents\FlaggedMailList.xlsx`) |
+| `MAIL_COMPLETIONS_XLSX` | Optional path of the completions list (default `%OneDriveCommercial%\Documents\MailCompletions\CompletedMails.xlsx`) |
+
 Task sources can be switched off individually in the settings.
+
+## Flagged mail to Notion
+
+Syncs flagged mail in new Outlook (no COM or Graph needed) with Notion to-dos:
+
+1. A Power Automate flow ("When an email is flagged (V4)") adds a row (Id, Subject, From, Received, Link, Body) to the table `FlaggedMailItems` in `Documents\FlaggedMailList.xlsx`.
+2. The overlay checks that file every minute and creates a Notion page per mail, with the mail text in the page body. The database needs a title property and a status or checkbox property.
+3. When the page is completed in Notion, the overlay writes the mail id to the table `CompletedMails` in `Documents\MailCompletions\CompletedMails.xlsx` (ids of the last 60 minutes). A second flow watching that file removes the flag from the mail in Outlook.
+
+Only mail flagged after the first flow was created is synced.
 
 ## Data storage
 

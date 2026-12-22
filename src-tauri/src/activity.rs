@@ -13,13 +13,17 @@ const PULSE: u32 = 15;
 const CAPABILITIES: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
 const TEAMS_PACKAGE: &str = "MSTeams_8wekyb3d8bbwe";
 
-struct Bucket {
+pub(crate) struct Bucket {
     id: String,
     kind: &'static str,
     created: bool,
 }
 
 impl Bucket {
+    pub(crate) fn with_id(id: String, kind: &'static str) -> Self {
+        Bucket { id, kind, created: false }
+    }
+
     fn new(name: &str, kind: &'static str) -> Self {
         let host = env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into());
         Bucket { id: format!("aw-teams-{name}_{host}"), kind, created: false }
@@ -36,7 +40,7 @@ impl Bucket {
         self.created
     }
 
-    fn heartbeat(&mut self, client: &Client, data: Value) {
+    pub(crate) fn heartbeat(&mut self, client: &Client, data: Value) {
         if !self.ensure(client) { return; }
         let event = json!({ "timestamp": chrono::Utc::now().to_rfc3339(), "duration": 0, "data": data });
         if client.post(format!("{AW}/buckets/{}/heartbeat?pulsetime={PULSE}", self.id)).json(&event).send().is_err() {
@@ -47,7 +51,7 @@ impl Bucket {
 
 /// True while Windows reports the device as currently held open by Teams (no stop time recorded yet).
 #[cfg(windows)]
-fn device_in_use(device: &str) -> bool {
+pub(crate) fn device_in_use(device: &str) -> bool {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let path = format!(r"{CAPABILITIES}\{device}\{TEAMS_PACKAGE}");
     let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(path) else { return false };
@@ -63,7 +67,7 @@ fn foreground_title() -> String {
 }
 
 #[cfg(not(windows))]
-fn device_in_use(_device: &str) -> bool { false }
+pub(crate) fn device_in_use(_device: &str) -> bool { false }
 
 #[cfg(not(windows))]
 fn foreground_title() -> String { String::new() }

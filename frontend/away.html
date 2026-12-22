@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  body { font: 13px/1.4 "Segoe UI", system-ui, sans-serif; color: #e6e8eb; user-select: none; }
+  #card { box-sizing: border-box; height: 100%; padding: 14px; background: #161b22; border: 1px solid #2f81f7; border-radius: 12px;
+    display: flex; flex-direction: column; gap: 10px; transform: translateX(110%); opacity: 0; transition: transform .45s cubic-bezier(.2,.9,.3,1), opacity .3s; }
+  #card.in { transform: none; opacity: 1; }
+  #card.out { transform: translateX(110%); opacity: 0; }
+  h1 { margin: 0; font-size: 14px; }
+  #sub { color: #8b949e; font-size: 12px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { background: #21262d; color: inherit; border: 1px solid #30363d; border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  button:hover { background: #2d333b; border-color: #2f81f7; }
+  input { flex: 1; min-width: 0; background: #0d1117; color: inherit; border: 1px solid #30363d; border-radius: 8px; padding: 6px 8px; font: inherit; user-select: text; }
+  .row { display: flex; gap: 6px; }
+  #people { display: none; flex-direction: column; gap: 6px; max-height: 120px; overflow-y: auto; }
+  #people.show { display: flex; }
+  .person { display: flex; gap: 4px; }
+  .person button:first-child { flex: 1; text-align: left; }
+  .x { padding: 6px 8px; color: #8b949e; }
+  #skip { margin-top: auto; align-self: flex-end; background: none; border: none; color: #8b949e; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="card">
+  <h1 id="title"></h1>
+  <div id="sub"></div>
+  <div class="grid" id="presets"></div>
+  <div id="people"></div>
+  <div class="row"><input id="custom"><button id="send">OK</button></div>
+  <button id="skip"></button>
+</div>
+<script>
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+const TEXT = {
+  nl: { title: 'Waar was je mee bezig?', away: 'Je was {t} weg.', restroom: 'Toilet', coffee: 'Koffie', lunch: 'Lunchpauze', assistance: 'Assistentie', custom: 'Iets anders…', person: 'Collega toevoegen…', skip: 'Overslaan' },
+  en: { title: 'What were you doing?', away: 'You were away for {t}.', restroom: 'Restroom', coffee: 'Coffee', lunch: 'Lunch break', assistance: 'Assistance', custom: 'Something else…', person: 'Add coworker…', skip: 'Skip' },
+};
+let t = TEXT.nl;
+let colleagues = [];
+let adding = false;
+
+const duration = (ms) => {
+  const m = Math.round(ms / 60000);
+  return m >= 60 ? `${Math.floor(m / 60)}u ${m % 60}m` : `${m} min`;
+};
+const finish = (kind, detail = '') => {
+  $('card').classList.replace('in', 'out');
+  setTimeout(() => invoke('away_submit', { kind, detail }), 350);
+};
+const saveColleagues = () => invoke('away_set_colleagues', { names: colleagues });
+
+function renderPeople() {
+  const box = $('people');
+  box.replaceChildren();
+  colleagues.forEach((name, i) => {
+    const row = document.createElement('div');
+    row.className = 'person';
+    const pick = document.createElement('button');
+    pick.textContent = name;
+    pick.onclick = () => finish('assistance', name);
+    const remove = document.createElement('button');
+    remove.className = 'x';
+    remove.textContent = '✕';
+    remove.onclick = () => { colleagues.splice(i, 1); saveColleagues(); renderPeople(); };
+    row.append(pick, remove);
+    box.append(row);
+  });
+}
+
+function setMode(addPerson) {
+  adding = addPerson;
+  $('people').classList.toggle('show', addPerson);
+  $('custom').placeholder = addPerson ? t.person : t.custom;
+  $('custom').focus();
+}
+
+function submitInput() {
+  const text = $('custom').value.trim();
+  if (!text) return;
+  if (adding) {
+    if (!colleagues.includes(text)) { colleagues.push(text); saveColleagues(); }
+    $('custom').value = '';
+    renderPeople();
+  } else {
+    finish('custom', text);
+  }
+}
+
+$('send').onclick = submitInput;
+$('custom').onkeydown = (e) => { if (e.key === 'Enter') submitInput(); };
+$('skip').onclick = () => finish('unknown');
+
+Promise.all([
+  invoke('load_settings').catch(() => null),
+  invoke('away_colleagues').catch(() => []),
+  invoke('away_pending'),
+]).then(([settings, names, absence]) => {
+  let lang = 'nl';
+  try { lang = JSON.parse(settings).lang || 'nl'; } catch {}
+  t = TEXT[lang] || TEXT.nl;
+  colleagues = names;
+  $('title').textContent = t.title;
+  $('sub').textContent = absence ? t.away.replace('{t}', duration(absence.end - absence.start)) : '';
+  $('skip').textContent = t.skip;
+  for (const kind of ['restroom', 'coffee', 'lunch']) {
+    const b = document.createElement('button');
+    b.textContent = t[kind];
+    b.onclick = () => finish(kind, t[kind]);
+    $('presets').append(b);
+  }
+  const assist = document.createElement('button');
+  assist.textContent = t.assistance + ' ▸';
+  assist.onclick = () => { renderPeople(); setMode(!adding); };
+  $('presets').append(assist);
+  setMode(false);
+  requestAnimationFrame(() => requestAnimationFrame(() => $('card').classList.add('in')));
+});
+</script>
+</body>
+</html>

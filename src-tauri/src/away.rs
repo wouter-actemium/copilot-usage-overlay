@@ -1,0 +1,226 @@
+//! Detects when the workstation is locked, and after a long absence asks what the user was doing in a
+//! bottom-right popup. The answer is logged as an event in a local ActivityWatch bucket.
+
+use chrono::{DateTime, Utc};
+use rusqlite::{params, OptionalExtension};
+use serde::Serialize;
+use serde_json::json;
+use std::{
+    env,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    thread,
+    time::Duration,
+};
+use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+
+const AW: &str = "http://localhost:5600/api/0";
+const POLL: Duration = Duration::from_secs(2);
+/// Locked or mouse-idle periods shorter than this are not worth asking about.
+const MIN_AWAY_SECS: i64 = 5 * 60;
+const LABEL: &str = "away";
+const POPUP_WIDTH: f64 = 360.0;
+const POPUP_HEIGHT: f64 = 330.0;
+const MARGIN: f64 = 12.0;
+const COLLEAGUES_KEY: &str = "away_colleagues";
+
+static LOCKED: AtomicBool = AtomicBool::new(false);
+static PENDING: Mutex<Option<Absence>> = Mutex::new(None);
+
+#[derive(Clone, Serialize)]
+pub struct Absence {
+    /// Unix milliseconds.
+    start: i64,
+    end: i64,
+}
+
+pub fn is_locked() -> bool {
+    LOCKED.load(Ordering::SeqCst)
+}
+
+/// Asks the session manager for the lock flag. The Windows 10/11 lock screen (LockApp) runs on the normal desktop,
+/// so the input desktop alone cannot tell whether the session is locked.
+#[cfg(windows)]
+fn session_locked() -> bool {
+    #[link(name = "wtsapi32")]
+    extern "system" {
+        fn WTSQuerySessionInformationW(server: isize, session: u32, class: i32, buffer: *mut *mut u8, bytes: *mut u32) -> i32;
+        fn WTSFreeMemory(memory: *mut u8);
+    }
+    extern "system" {
+        fn OpenInputDesktop(flags: u32, inherit: i32, access: u32) -> isize;
+        fn SwitchDesktop(desktop: isize) -> i32;
+        fn CloseDesktop(desktop: isize) -> i32;
+    }
+    const WTS_CURRENT_SESSION: u32 = 0xFFFF_FFFF;
+    const WTS_SESSION_INFO_EX: i32 = 25;
+    // WTSINFOEXW: level (u32) + padding, then SessionId, SessionState, SessionFlags; flag 0 means locked, 1 unlocked.
+    const FLAGS_OFFSET: usize = 16;
+    const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
+    unsafe {
+        let mut buffer: *mut u8 = std::ptr::null_mut();
+        let mut bytes = 0u32;
+        if WTSQuerySessionInformationW(0, WTS_CURRENT_SESSION, WTS_SESSION_INFO_EX, &mut buffer, &mut bytes) != 0 && !buffer.is_null() {
+            let locked = bytes as usize >= FLAGS_OFFSET + 4 && (buffer.add(FLAGS_OFFSET) as *const i32).read_unaligned() == 0;
+            WTSFreeMemory(buffer);
+            if locked { return true; }
+        }
+        // The secure desktop (older Windows, Ctrl+Alt+Del screen) cannot be opened or switched to.
+        let desktop = OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP);
+        if desktop == 0 { return true; }
+        let locked = SwitchDesktop(desktop) == 0;
+        CloseDesktop(desktop);
+        locked
+    }
+}
+
+#[cfg(not(windows))]
+fn session_locked() -> bool { false }
+
+/// Bottom-right corner of the primary monitor's work area (so the taskbar is not covered), in physical pixels.
+#[cfg(windows)]
+fn work_area_corner() -> Option<(i32, i32)> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+    extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, pv: *mut Rect, flags: u32) -> i32;
+    }
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    let mut rect = Rect::default();
+    (unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rect, 0) } != 0).then_some((rect.right, rect.bottom))
+}
+
+#[cfg(not(windows))]
+fn work_area_corner() -> Option<(i32, i32)> { None }
+
+#[cfg(windows)]
+fn cursor_position() -> Option<(i32, i32)> {
+    #[repr(C)]
+    struct Point { x: i32, y: i32 }
+    extern "system" {
+        fn GetCursorPos(point: *mut Point) -> i32;
+    }
+    let mut point = Point { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+}
+
+#[cfg(not(windows))]
+fn cursor_position() -> Option<(i32, i32)> { None }
+
+fn ask(app: &AppHandle, absence: Absence) {
+    *PENDING.lock().unwrap() = Some(absence);
+    if let Err(e) = show_popup(app) { eprintln!("away popup failed: {e}"); }
+}
+
+fn show_popup(app: &AppHandle) -> Result<(), String> {
+    if let Some(old) = app.get_webview_window(LABEL) { let _ = old.destroy(); }
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("away.html".into()))
+        .title("Away")
+        .inner_size(POPUP_WIDTH, POPUP_HEIGHT)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let monitor = app.primary_monitor().map_err(|e| e.to_string())?;
+    let scale = monitor.as_ref().map_or(1.0, |m| m.scale_factor());
+    let (right, bottom) = work_area_corner().or_else(|| {
+        monitor.as_ref().map(|m| (m.position().x + m.size().width as i32, m.position().y + m.size().height as i32))
+    }).ok_or("no monitor found")?;
+    let x = right - ((POPUP_WIDTH + MARGIN) * scale) as i32;
+    let y = bottom - ((POPUP_HEIGHT + MARGIN) * scale) as i32;
+    window.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+    window.show().map_err(|e| e.to_string())
+}
+
+pub fn spawn(app: AppHandle) {
+    thread::spawn(move || {
+        let mut locked_since: Option<i64> = None;
+        let mut cursor = cursor_position();
+        let mut last_move = crate::now_ms();
+        loop {
+            let locked = session_locked();
+            LOCKED.store(locked, Ordering::SeqCst);
+            let now = crate::now_ms();
+            match (locked, locked_since) {
+                (true, None) => locked_since = Some(now),
+                (false, Some(start)) => {
+                    locked_since = None;
+                    if (now - start) / 1000 >= MIN_AWAY_SECS { ask(&app, Absence { start, end: now }); }
+                }
+                _ => {}
+            }
+            // The lock prompt covers locked time, so mouse idleness is only measured while unlocked and out of a Teams call.
+            let position = cursor_position();
+            let in_call = !locked && crate::activity::device_in_use("microphone");
+            if locked || in_call || position != cursor {
+                if !locked && !in_call && now - last_move >= MIN_AWAY_SECS * 1000 && PENDING.lock().unwrap().is_none() {
+                    ask(&app, Absence { start: last_move, end: now });
+                }
+                cursor = position;
+                last_move = now;
+            }
+            thread::sleep(POLL);
+        }
+    });
+}
+
+fn log_to_activitywatch(absence: &Absence, kind: &str, detail: &str) -> Result<(), String> {
+    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(3)).build().map_err(|e| e.to_string())?;
+    let host = env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into());
+    let bucket = format!("aw-away-reason_{host}");
+    let body = json!({ "client": "copilot-overlay", "type": "away.reason", "hostname": host });
+    // 304 means the bucket already exists.
+    let created = client.post(format!("{AW}/buckets/{bucket}")).json(&body).send().map_err(|e| e.to_string())?;
+    if !created.status().is_success() && created.status().as_u16() != 304 {
+        return Err(format!("ActivityWatch bucket error: {}", created.status()));
+    }
+    let start = DateTime::<Utc>::from_timestamp_millis(absence.start).ok_or("invalid start time")?;
+    let event = json!([{
+        "timestamp": start.to_rfc3339(),
+        "duration": (absence.end - absence.start) as f64 / 1000.0,
+        "data": { "status": "away", "reason": kind, "detail": detail },
+    }]);
+    client.post(format!("{AW}/buckets/{bucket}/events")).json(&event).send().map_err(|e| e.to_string())?
+        .error_for_status().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn away_pending() -> Option<Absence> {
+    PENDING.lock().unwrap().clone()
+}
+
+/// `kind` is restroom, coffee, lunch, assistance, custom or unknown; `detail` is the colleague or free text.
+#[tauri::command]
+pub fn away_submit(app: AppHandle, kind: String, detail: String) -> Result<(), String> {
+    let absence = PENDING.lock().unwrap().take();
+    if let Some(window) = app.get_webview_window(LABEL) { let _ = window.close(); }
+    match absence {
+        Some(absence) => log_to_activitywatch(&absence, &kind, &detail),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub fn away_colleagues(app: AppHandle) -> Result<Vec<String>, String> {
+    let json: Option<String> = crate::open_db(&app)?
+        .query_row("SELECT value FROM settings WHERE key=?1", params![COLLEAGUES_KEY], |r| r.get(0))
+        .optional().map_err(|e| e.to_string())?;
+    Ok(json.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn away_set_colleagues(app: AppHandle, names: Vec<String>) -> Result<(), String> {
+    let json = serde_json::to_string(&names).map_err(|e| e.to_string())?;
+    crate::open_db(&app)?
+        .execute("INSERT OR REPLACE INTO settings (key,value) VALUES (?1,?2)", params![COLLEAGUES_KEY, json])
+        .map(|_| ()).map_err(|e| e.to_string())
+}

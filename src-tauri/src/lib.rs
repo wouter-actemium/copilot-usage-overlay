@@ -1,6 +1,10 @@
 mod activity;
+mod away;
 mod caffeine;
+mod copilot;
 mod layout;
+mod mailsync;
+mod note;
 mod reminder;
 mod tasks;
 mod teams;
@@ -315,6 +319,9 @@ pub fn run() {
             let _ = layout::restore(app.handle());
             activity::spawn();
             caffeine::spawn();
+            copilot::spawn();
+            away::spawn(app.handle().clone());
+            mailsync::spawn(app.handle().clone());
             if let Some(window) = app.get_webview_window("main") { let _ = window.set_skip_taskbar(true); }
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let reset = MenuItem::with_id(app, "reset", "Reset position and size", true, None::<&str>)?;
@@ -341,7 +348,7 @@ pub fn run() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![refresh, close_window, set_caffeine, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task])
+        .invoke_handler(tauri::generate_handler![refresh, close_window, set_caffeine, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task, away::away_pending, away::away_submit, away::away_colleagues, away::away_set_colleagues, note::log_note])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
