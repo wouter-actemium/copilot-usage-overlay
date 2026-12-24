@@ -158,6 +158,7 @@
   <div class="btns">
     <div class="btn" id="collapse" data-i18n-title="collapse"><i class="ic" style="--src:url(icons/keyboard-arrow-up.svg)"></i></div>
     <div class="btn" id="caffeine-toggle" data-i18n-title="caffeine"><i class="ic" style="--src:url(icons/coffee.svg)"></i></div>
+    <div class="btn" id="away-open" data-i18n-title="away_open"><i class="ic" style="--src:url(icons/away.svg)"></i></div>
     <div class="btn" id="note-toggle" data-i18n-title="note"><i class="ic" style="--src:url(icons/edit.svg)"></i></div>
     <div class="btn" id="music-toggle" data-i18n-title="music_controls"><i class="ic" style="--src:url(icons/music-note.svg)"></i></div>
     <div class="btn" id="gear" data-i18n-title="settings"><i class="ic" style="--src:url(icons/settings.svg)"></i></div>
@@ -277,7 +278,7 @@ const I18N = {
     open_task: 'Openen', dismiss_task: 'Negeren',
     tab_live: 'Live', tab_stats: 'Statistieken',
     bar_title: 'Streepje = ideaal verbruik tot nu toe, verdeeld over werkdagen',
-    workday: 'Werkdag', w_done: 'klaar om', w_worked: 'gewerkt', w_started: 'start', w_overtime: 'overwerk',
+    workday: 'Werkdag', w_done: 'klaar om', w_worked: 'gewerkt', w_started: 'start', w_overtime: 'overwerk', away_open: 'Afwezigheid registreren',
     daily_budget: 'Dagbudget', left: 'nog beschikbaar', used: 'gebruikt', last_hour: 'laatste uur',
     today: 'vandaag', week: 'week', hour: 'uur', h8: '8 uur', w18: '18 weken',
     usage: 'Verbruik', avg_all: 'Gemiddeld per gebruiksdag (alles)', avg_7: 'Gemiddeld per gebruiksdag (7 dagen)',
@@ -311,7 +312,7 @@ const I18N = {
     open_task: 'Open', dismiss_task: 'Dismiss',
     tab_live: 'Live', tab_stats: 'Statistics',
     bar_title: 'Marker = ideal usage so far, spread over workdays',
-    workday: 'Workday', w_done: 'done at', w_worked: 'worked', w_started: 'start', w_overtime: 'overtime',
+    workday: 'Workday', w_done: 'done at', w_worked: 'worked', w_started: 'start', w_overtime: 'overtime', away_open: 'Log an absence',
     daily_budget: 'Daily budget', left: 'left today', used: 'used', last_hour: 'last hour',
     today: 'today', week: 'week', hour: 'hour', h8: '8 hours', w18: '18 weeks',
     usage: 'Usage', avg_all: 'Average per active day (all)', avg_7: 'Average per active day (7 days)',
@@ -515,6 +516,7 @@ $('note-input').onkeydown = (e) => {
   if (e.key !== 'Enter' || !e.target.value.trim()) return;
   invoke('log_note', { text: e.target.value }).then(() => { e.target.value = ''; e.target.classList.remove('fail'); setNoteOpen(false); }).catch((err) => { e.target.classList.add('fail'); showError(err); });
 };
+$('away-open').onclick = () => invoke('away_open_manual').catch(showError);
 $('caffeine-toggle').onclick = () => {
   const on = !$('caffeine-toggle').classList.contains('on');
   invoke('set_caffeine', { enabled: on }).then(() => $('caffeine-toggle').classList.toggle('on', on)).catch(showError);

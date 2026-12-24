@@ -21,7 +21,15 @@
   .person { display: flex; gap: 4px; }
   .person button:first-child { flex: 1; text-align: left; }
   .x { padding: 6px 8px; color: #8b949e; }
-  #nonwork { display: flex; align-items: center; gap: 6px; color: #8b949e; font-size: 12px; cursor: pointer; }
+  #nonwork { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; color: #c9d1d9; font-size: 12px; cursor: pointer; }
+  #nonwork:hover { border-color: #6e7681; }
+  #nonwork input { position: absolute; opacity: 0; pointer-events: none; }
+  #nonwork .switch { position: relative; flex: none; width: 30px; height: 16px; border-radius: 8px; background: #30363d; transition: background .2s; }
+  #nonwork .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #e6e8eb; transition: transform .2s; }
+  #nonwork input:checked + .switch { background: #6e7681; }
+  #nonwork input:checked + .switch::after { transform: translateX(14px); }
+  #nonwork:has(input:checked) { border-color: #6e7681; background: #1b1f26; color: #e6e8eb; }
+  #nonwork input:focus-visible + .switch { outline: 2px solid #2f81f7; outline-offset: 2px; }
   #skip { margin-top: auto; align-self: flex-end; background: none; border: none; color: #8b949e; font-size: 12px; }
 </style>
 </head>
@@ -31,17 +39,21 @@
   <div id="sub"></div>
   <div class="grid" id="presets"></div>
   <div id="people"></div>
+  <div id="duration" style="display:none; flex-direction:column; gap:10px">
+    <div class="grid" id="duration-presets"></div>
+    <div class="row"><input id="duration-input" type="number" min="1"><button id="duration-ok">OK</button></div>
+  </div>
   <div class="row"><input id="custom"><button id="send">OK</button></div>
   <div class="row" id="lunch-row" style="display:none"><button id="lunch-yes"></button><button id="lunch-no"></button></div>
-  <label id="nonwork"><input type="checkbox" id="nonwork-box"> <span id="nonwork-text"></span></label>
+  <label id="nonwork"><span id="nonwork-text"></span><input type="checkbox" id="nonwork-box"><span class="switch"></span></label>
   <button id="skip"></button>
 </div>
 <script>
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
 const TEXT = {
-  nl: { title: 'Waar was je mee bezig?', away: 'Je was {t} weg.', restroom: 'Toilet', coffee: 'Koffie', lunch: 'Lunchpauze', assistance: 'Assistentie', custom: 'Iets anders…', person: 'Collega toevoegen…', skip: 'Overslaan', nonwork: 'Niet-werktijd (grijs in werkdagbalk)', lunchTitle: 'Lunch voorbij', lunchAsk: 'Heb je doorgewerkt tijdens de lunch?', yes: 'Ja', no: 'Nee' },
-  en: { title: 'What were you doing?', away: 'You were away for {t}.', restroom: 'Restroom', coffee: 'Coffee', lunch: 'Lunch break', assistance: 'Assistance', custom: 'Something else…', person: 'Add coworker…', skip: 'Skip', nonwork: 'Non-working time (gray in workday bar)', lunchTitle: 'Lunch is over', lunchAsk: 'Did you work through lunch?', yes: 'Yes', no: 'No' },
+  nl: { title: 'Waar was je mee bezig?', away: 'Je was {t} weg.', restroom: 'Toilet', coffee: 'Koffie', lunch: 'Lunchpauze', assistance: 'Assistentie', custom: 'Iets anders…', person: 'Collega toevoegen…', skip: 'Overslaan', nonwork: 'Niet-werktijd', lunchTitle: 'Lunch voorbij', manualTitle: 'Hoe lang was je weg?', manualAsk: 'Kies een duur of vul minuten in.', suggested: 'Voorgesteld', minutes: 'Minuten', lunchAsk: 'Heb je doorgewerkt tijdens de lunch?', yes: 'Ja', no: 'Nee' },
+  en: { title: 'What were you doing?', away: 'You were away for {t}.', restroom: 'Restroom', coffee: 'Coffee', lunch: 'Lunch break', assistance: 'Assistance', custom: 'Something else…', person: 'Add coworker…', skip: 'Skip', nonwork: 'Non-working time', lunchTitle: 'Lunch is over', manualTitle: 'How long were you away?', manualAsk: 'Pick a duration or enter minutes.', suggested: 'Suggested', minutes: 'Minutes', lunchAsk: 'Did you work through lunch?', yes: 'Yes', no: 'No' },
 };
 let t = TEXT.nl;
 let colleagues = [];
@@ -139,8 +151,51 @@ Promise.all([
   assist.onclick = () => { renderPeople(); setMode(!adding); };
   $('presets').append(assist);
   setMode(false);
+  if (absence && absence.manual) startDurationStep(absence);
   requestAnimationFrame(() => requestAnimationFrame(() => $('card').classList.add('in')));
 });
+
+// Manual mode: ask how long the user was away before showing the usual questions.
+function startDurationStep(absence) {
+  const main = ['presets', 'nonwork'].map($).concat($('custom').parentElement);
+  const setMain = (shown) => main.forEach((node) => { node.style.display = shown ? '' : 'none'; });
+  setMain(false);
+  $('title').textContent = t.manualTitle;
+  $('sub').textContent = t.manualAsk;
+  $('duration').style.display = 'flex';
+  const pick = (minutes) => {
+    if (!(minutes > 0)) return;
+    invoke('away_set_duration', { minutes }).then(() => {
+      $('duration').style.display = 'none';
+      setMain(true);
+      $('title').textContent = t.title;
+      $('sub').textContent = t.away.replace('{t}', duration(minutes * 60000));
+      $('skip').onclick = () => finish('unknown');
+      $('custom').focus();
+    });
+  };
+  const options = [];
+  if (absence.suggested) {
+    const minutes = Math.max(1, Math.round(absence.suggested / 60000));
+    options.push([`${t.suggested}: ${duration(minutes * 60000)}`, minutes]);
+  }
+  options.push(['10 min', 10], ['15 min', 15], ['30 min', 30], ['1u', 60]);
+  $('duration-presets').replaceChildren(...options.map(([label, minutes]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => pick(minutes);
+    return b;
+  }));
+  $('duration-input').placeholder = t.minutes;
+  const submitManual = () => pick(parseInt($('duration-input').value, 10));
+  $('duration-ok').onclick = submitManual;
+  $('duration-input').onkeydown = (e) => { if (e.key === 'Enter') submitManual(); };
+  $('duration-input').focus();
+  $('skip').onclick = () => {
+    $('card').classList.replace('in', 'out');
+    setTimeout(() => invoke('away_cancel'), 350);
+  };
+}
 </script>
 </body>
 </html>

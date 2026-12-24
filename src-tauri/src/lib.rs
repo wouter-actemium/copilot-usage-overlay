@@ -350,7 +350,7 @@ pub fn run() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![refresh, close_window, set_caffeine, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task, away::away_pending, away::away_submit, away::away_colleagues, away::away_set_colleagues, away::lunch_submit, workday::workday_info, note::log_note])
+        .invoke_handler(tauri::generate_handler![refresh, close_window, set_caffeine, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task, away::away_pending, away::away_submit, away::away_colleagues, away::away_set_colleagues, away::lunch_submit, away::away_open_manual, away::away_set_duration, away::away_cancel, workday::workday_info, note::log_note])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

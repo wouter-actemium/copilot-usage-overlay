@@ -37,6 +37,10 @@ pub struct Absence {
     end: i64,
     /// True for the "did you work through lunch?" prompt instead of an absence.
     lunch: bool,
+    /// True when opened by hand: the user first picks how long they were away.
+    manual: bool,
+    /// Duration (ms) of the latest afk period in ActivityWatch, offered as a suggestion.
+    suggested: Option<i64>,
 }
 
 pub fn is_locked() -> bool {
@@ -114,11 +118,12 @@ fn cursor_position() -> Option<(i32, i32)> {
 fn cursor_position() -> Option<(i32, i32)> { None }
 
 fn ask(app: &AppHandle, absence: Absence) {
+    let on_overlay_screen = absence.manual;
     *PENDING.lock().unwrap() = Some(absence);
-    if let Err(e) = show_popup(app) { eprintln!("away popup failed: {e}"); }
+    if let Err(e) = show_popup(app, on_overlay_screen) { eprintln!("away popup failed: {e}"); }
 }
 
-fn show_popup(app: &AppHandle) -> Result<(), String> {
+fn show_popup(app: &AppHandle, on_overlay_screen: bool) -> Result<(), String> {
     if let Some(old) = app.get_webview_window(LABEL) { let _ = old.destroy(); }
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("away.html".into()))
         .title("Away")
@@ -133,9 +138,18 @@ fn show_popup(app: &AppHandle) -> Result<(), String> {
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
-    let monitor = app.primary_monitor().map_err(|e| e.to_string())?;
+    // A hand-opened dialog goes to the screen the overlay is on; automatic ones use the primary screen.
+    let overlay_monitor = if on_overlay_screen { app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten()) } else { None };
+    let monitor = match overlay_monitor.clone() {
+        Some(m) => Some(m),
+        None => app.primary_monitor().map_err(|e| e.to_string())?,
+    };
     let scale = monitor.as_ref().map_or(1.0, |m| m.scale_factor());
-    let (right, bottom) = work_area_corner().or_else(|| {
+    let corner = match &overlay_monitor {
+        Some(m) => { let area = m.work_area(); Some((area.position.x + area.size.width as i32, area.position.y + area.size.height as i32)) }
+        None => work_area_corner(),
+    };
+    let (right, bottom) = corner.or_else(|| {
         monitor.as_ref().map(|m| (m.position().x + m.size().width as i32, m.position().y + m.size().height as i32))
     }).ok_or("no monitor found")?;
     let x = right - ((POPUP_WIDTH + MARGIN) * scale) as i32;
@@ -169,7 +183,7 @@ pub fn spawn(app: AppHandle) {
                         Ok(started_before_lunch && crate::workday::lunch_answer(&conn)?.is_none())
                     });
                     match ask_now {
-                        Ok(true) => { ask(&app, Absence { start: noon, end: noon + LUNCH_MINUTES * 60_000, lunch: true }); lunch_day = Some(day); }
+                        Ok(true) => { ask(&app, Absence { start: noon, end: noon + LUNCH_MINUTES * 60_000, lunch: true, manual: false, suggested: None }); lunch_day = Some(day); }
                         Ok(false) => lunch_day = Some(day),
                         Err(_) => {}
                     }
@@ -179,7 +193,7 @@ pub fn spawn(app: AppHandle) {
                 (true, None) => locked_since = Some(now),
                 (false, Some(start)) => {
                     locked_since = None;
-                    if (now - start) / 1000 >= MIN_AWAY_SECS { ask(&app, Absence { start, end: now, lunch: false }); }
+                    if (now - start) / 1000 >= MIN_AWAY_SECS { ask(&app, Absence { start, end: now, lunch: false, manual: false, suggested: None }); }
                 }
                 _ => {}
             }
@@ -188,7 +202,7 @@ pub fn spawn(app: AppHandle) {
             let in_call = !locked && crate::activity::device_in_use("microphone");
             if locked || in_call || position != cursor {
                 if !locked && !in_call && now - last_move >= MIN_AWAY_SECS * 1000 && PENDING.lock().unwrap().is_none() {
-                    ask(&app, Absence { start: last_move, end: now, lunch: false });
+                    ask(&app, Absence { start: last_move, end: now, lunch: false, manual: false, suggested: None });
                 }
                 cursor = position;
                 last_move = now;
@@ -231,6 +245,41 @@ pub fn away_submit(app: AppHandle, kind: String, detail: String, non_work: bool)
     let Some(absence) = absence else { return Ok(()) };
     if non_work { crate::workday::add_nonwork(&crate::open_db(&app)?, absence.start, absence.end)?; }
     log_to_activitywatch(&absence, &kind, &detail)
+}
+
+/// Duration (ms) of the most recent afk period in the local ActivityWatch afk bucket.
+fn latest_afk_ms() -> Option<i64> {
+    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(3)).build().ok()?;
+    let host = env::var("COMPUTERNAME").ok()?;
+    let events: Vec<serde_json::Value> = client.get(format!("{AW}/buckets/aw-watcher-afk_{host}/events")).query(&[("limit", "20")])
+        .send().ok()?.json().ok()?;
+    let seconds = events.iter().find(|e| e["data"]["status"] == "afk")?["duration"].as_f64()?;
+    Some((seconds * 1000.0) as i64).filter(|ms| *ms > 0)
+}
+
+/// Opens the away dialog by hand, ending now, with the latest afk period from ActivityWatch as a suggestion.
+#[tauri::command]
+pub async fn away_open_manual(app: AppHandle) -> Result<(), String> {
+    let suggested = tauri::async_runtime::spawn_blocking(latest_afk_ms).await.map_err(|e| e.to_string())?;
+    let now = crate::now_ms();
+    ask(&app, Absence { start: now, end: now, lunch: false, manual: true, suggested });
+    Ok(())
+}
+
+/// Sets how long the manually opened absence lasted, counted back from when the dialog was opened.
+#[tauri::command]
+pub fn away_set_duration(minutes: i64) -> Result<(), String> {
+    let mut pending = PENDING.lock().unwrap();
+    let absence = pending.as_mut().ok_or("no pending absence")?;
+    absence.start = absence.end - minutes.clamp(1, 24 * 60) * 60_000;
+    absence.manual = false;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn away_cancel(app: AppHandle) {
+    PENDING.lock().unwrap().take();
+    if let Some(window) = app.get_webview_window(LABEL) { let _ = window.close(); }
 }
 
 #[tauri::command]
