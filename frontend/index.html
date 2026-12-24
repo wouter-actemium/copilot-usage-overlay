@@ -797,6 +797,8 @@ function renderWorkday() {
   const fmtDur = (ms) => { const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}${t('h')} ${pad(m % 60)}m`; };
 
   $('w-end').textContent = `${t('w_done')} ${hhmm(end)}`;
+  // Celebrate once per day (the backend remembers), but not when the app is opened long after the fact.
+  if (now >= end && now - end < 30 * 60000) invoke('workday_celebrate').catch(showError);
   $('w-start').textContent = `${t('w_started')} ${hhmm(start)}`;
   $('w-worked').textContent = overtime
     ? `${t('w_worked')} ${fmtDur(worked - overtime)} / 8${t('h')} · +${fmtDur(overtime)} ${t('w_overtime')}`

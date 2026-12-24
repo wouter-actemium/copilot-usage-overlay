@@ -72,8 +72,12 @@ pub fn restore(app: &AppHandle) -> Result<(), String> {
     let window = main_window(app)?;
     let Some(layout) = load(app, &layout_key(&window)?)? else { return Ok(()) };
     let height = layout.expanded_height.unwrap_or(window.inner_size().map_err(|e| e.to_string())?.height);
+    // The window starts on the primary screen. Moving it to a screen with another scale factor makes Windows rescale it,
+    // so move first, then apply the saved physical size, and place it again in case the size shifted it.
+    let position = PhysicalPosition::new(layout.x, layout.y);
+    window.set_position(position).map_err(|e| e.to_string())?;
     window.set_size(PhysicalSize::new(layout.width, height)).map_err(|e| e.to_string())?;
-    window.set_position(PhysicalPosition::new(layout.x, layout.y)).map_err(|e| e.to_string())
+    window.set_position(position).map_err(|e| e.to_string())
 }
 
 pub fn reset(app: &AppHandle) -> Result<(), String> {

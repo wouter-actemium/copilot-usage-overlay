@@ -14,7 +14,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 const AW: &str = "http://localhost:5600/api/0";
 const POLL: Duration = Duration::from_secs(2);
@@ -124,10 +124,16 @@ fn ask(app: &AppHandle, absence: Absence) {
 }
 
 fn show_popup(app: &AppHandle, on_overlay_screen: bool) -> Result<(), String> {
-    if let Some(old) = app.get_webview_window(LABEL) { let _ = old.destroy(); }
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("away.html".into()))
-        .title("Away")
-        .inner_size(POPUP_WIDTH, POPUP_HEIGHT)
+    corner_popup(app, LABEL, "away.html", POPUP_WIDTH, POPUP_HEIGHT, on_overlay_screen)
+}
+
+/// Opens a borderless, always-on-top page in the bottom-right corner of the primary screen,
+/// or of the screen the overlay is on.
+pub fn corner_popup(app: &AppHandle, label: &str, page: &str, popup_width: f64, popup_height: f64, on_overlay_screen: bool) -> Result<(), String> {
+    if let Some(old) = app.get_webview_window(label) { let _ = old.destroy(); }
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .title("Copilot Overlay")
+        .inner_size(popup_width, popup_height)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -152,8 +158,14 @@ fn show_popup(app: &AppHandle, on_overlay_screen: bool) -> Result<(), String> {
     let (right, bottom) = corner.or_else(|| {
         monitor.as_ref().map(|m| (m.position().x + m.size().width as i32, m.position().y + m.size().height as i32))
     }).ok_or("no monitor found")?;
-    let x = right - ((POPUP_WIDTH + MARGIN) * scale) as i32;
-    let y = bottom - ((POPUP_HEIGHT + MARGIN) * scale) as i32;
+    let width = (popup_width * scale).round() as u32;
+    let height = (popup_height * scale).round() as u32;
+    let x = right - width as i32 - (MARGIN * scale) as i32;
+    let y = bottom - height as i32 - (MARGIN * scale) as i32;
+    // The window is created on the primary screen. Moving it to a screen with another scale factor makes Windows
+    // rescale it, so move first and then fix the size in physical pixels of the target screen.
+    window.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+    window.set_size(PhysicalSize::new(width, height)).map_err(|e| e.to_string())?;
     window.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
     window.show().map_err(|e| e.to_string())
 }

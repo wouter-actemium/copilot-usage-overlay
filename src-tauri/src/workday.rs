@@ -83,6 +83,22 @@ fn activitywatch_start() -> Option<i64> {
 }
 
 #[tauri::command]
+pub fn workday_done_close(app: AppHandle) {
+    if let Some(window) = tauri::Manager::get_webview_window(&app, "done") { let _ = window.close(); }
+}
+
+#[tauri::command]
+pub async fn workday_celebrate(app: AppHandle) -> Result<(), String> {
+    let key = format!("workday_done_{}", today());
+    let conn = crate::open_db(&app)?;
+    let seen: Option<String> = conn.query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0))
+        .optional().map_err(|e| e.to_string())?;
+    if seen.is_some() { return Ok(()); }
+    conn.execute("INSERT OR REPLACE INTO settings (key,value) VALUES (?1,'1')", params![key]).map_err(|e| e.to_string())?;
+    crate::away::corner_popup(&app, "done", "done.html", 300.0, 150.0, false)
+}
+
+#[tauri::command]
 pub async fn workday_info(app: AppHandle) -> Result<Workday, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let conn = crate::open_db(&app)?;
