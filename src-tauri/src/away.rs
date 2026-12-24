@@ -1,7 +1,7 @@
 //! Detects when the workstation is locked, and after a long absence asks what the user was doing in a
 //! bottom-right popup. The answer is logged as an event in a local ActivityWatch bucket.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use serde_json::json;
@@ -22,9 +22,10 @@ const POLL: Duration = Duration::from_secs(2);
 const MIN_AWAY_SECS: i64 = 5 * 60;
 const LABEL: &str = "away";
 const POPUP_WIDTH: f64 = 360.0;
-const POPUP_HEIGHT: f64 = 330.0;
+const POPUP_HEIGHT: f64 = 360.0;
 const MARGIN: f64 = 12.0;
 const COLLEAGUES_KEY: &str = "away_colleagues";
+const LUNCH_MINUTES: i64 = 30;
 
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<Absence>> = Mutex::new(None);
@@ -34,6 +35,8 @@ pub struct Absence {
     /// Unix milliseconds.
     start: i64,
     end: i64,
+    /// True for the "did you work through lunch?" prompt instead of an absence.
+    lunch: bool,
 }
 
 pub fn is_locked() -> bool {
@@ -146,15 +149,37 @@ pub fn spawn(app: AppHandle) {
         let mut locked_since: Option<i64> = None;
         let mut cursor = cursor_position();
         let mut last_move = crate::now_ms();
+        let mut start_day = None;
+        let mut lunch_day = None;
         loop {
             let locked = session_locked();
             LOCKED.store(locked, Ordering::SeqCst);
             let now = crate::now_ms();
+            let day = chrono::Local::now().date_naive();
+            if !locked && start_day != Some(day) {
+                if crate::open_db(&app).and_then(|conn| crate::workday::record_start(&conn, now)).is_ok() { start_day = Some(day); }
+            }
+            if !locked && lunch_day != Some(day) && PENDING.lock().unwrap().is_none() {
+                let local = chrono::Local::now();
+                if local.hour() > 12 || (local.hour() == 12 && local.minute() >= LUNCH_MINUTES as u32) {
+                    let noon = local.with_hour(12).and_then(|t| t.with_minute(0)).and_then(|t| t.with_second(0)).map_or(now, |t| t.timestamp_millis());
+                    // Only ask on days that started before lunch and where the question was not answered yet.
+                    let ask_now = crate::open_db(&app).and_then(|conn| {
+                        let started_before_lunch = crate::workday::day_start(&conn)?.is_some_and(|s| s < noon);
+                        Ok(started_before_lunch && crate::workday::lunch_answer(&conn)?.is_none())
+                    });
+                    match ask_now {
+                        Ok(true) => { ask(&app, Absence { start: noon, end: noon + LUNCH_MINUTES * 60_000, lunch: true }); lunch_day = Some(day); }
+                        Ok(false) => lunch_day = Some(day),
+                        Err(_) => {}
+                    }
+                }
+            }
             match (locked, locked_since) {
                 (true, None) => locked_since = Some(now),
                 (false, Some(start)) => {
                     locked_since = None;
-                    if (now - start) / 1000 >= MIN_AWAY_SECS { ask(&app, Absence { start, end: now }); }
+                    if (now - start) / 1000 >= MIN_AWAY_SECS { ask(&app, Absence { start, end: now, lunch: false }); }
                 }
                 _ => {}
             }
@@ -163,7 +188,7 @@ pub fn spawn(app: AppHandle) {
             let in_call = !locked && crate::activity::device_in_use("microphone");
             if locked || in_call || position != cursor {
                 if !locked && !in_call && now - last_move >= MIN_AWAY_SECS * 1000 && PENDING.lock().unwrap().is_none() {
-                    ask(&app, Absence { start: last_move, end: now });
+                    ask(&app, Absence { start: last_move, end: now, lunch: false });
                 }
                 cursor = position;
                 last_move = now;
@@ -200,13 +225,19 @@ pub fn away_pending() -> Option<Absence> {
 
 /// `kind` is restroom, coffee, lunch, assistance, custom or unknown; `detail` is the colleague or free text.
 #[tauri::command]
-pub fn away_submit(app: AppHandle, kind: String, detail: String) -> Result<(), String> {
+pub fn away_submit(app: AppHandle, kind: String, detail: String, non_work: bool) -> Result<(), String> {
     let absence = PENDING.lock().unwrap().take();
     if let Some(window) = app.get_webview_window(LABEL) { let _ = window.close(); }
-    match absence {
-        Some(absence) => log_to_activitywatch(&absence, &kind, &detail),
-        None => Ok(()),
-    }
+    let Some(absence) = absence else { return Ok(()) };
+    if non_work { crate::workday::add_nonwork(&crate::open_db(&app)?, absence.start, absence.end)?; }
+    log_to_activitywatch(&absence, &kind, &detail)
+}
+
+#[tauri::command]
+pub fn lunch_submit(app: AppHandle, worked: bool) -> Result<(), String> {
+    PENDING.lock().unwrap().take();
+    if let Some(window) = app.get_webview_window(LABEL) { let _ = window.close(); }
+    crate::workday::set_lunch_answer(&crate::open_db(&app)?, worked)
 }
 
 #[tauri::command]

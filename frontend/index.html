@@ -94,6 +94,25 @@
   #pace-chart-stats .axis { stroke: #30363d; stroke-width: 1; }
   #pace-chart-stats text { fill: #6e7681; font: 9px "Segoe UI", system-ui, sans-serif; }
   #pace-chart-stats .legend { fill: #8b9099; }
+  .wbar { position: relative; height: 8px; margin: 8px 0 5px; background: #30363d; border-radius: 4px; }
+  .wbar .seg { position: absolute; top: 0; height: 100%; background: #30363d; overflow: hidden; }
+  .wbar .seg.off { background: #6e7681; }
+  .wbar .seg.ot i { background: #f0883e; }
+  #workday-chart .ot { fill: none; stroke: #f0883e; stroke-width: 2; }
+  .wbar .seg i { display: block; height: 100%; background: #3fb950; }
+  .wbar .tick { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: #e6e8eb; }
+  .wlabels { display: flex; justify-content: space-between; font-size: 10px; color: #8b9099; }
+  #workday-chart { height: 82px; margin: 8px 0 0; }
+  #workday-chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  #workday-chart .off { fill: #6e7681; opacity: .35; }
+  #workday-chart .axis { stroke: #30363d; stroke-width: 1; }
+  #workday-chart .done { fill: none; stroke: #3fb950; stroke-width: 2; }
+  #workday-chart .predicted { fill: none; stroke: #8b9099; stroke-width: 1.5; stroke-dasharray: 3 3; }
+  #workday-chart .tick { stroke: #e6e8eb; stroke-width: 1.5; }
+  #workday-chart .now-dot { fill: #3fb950; stroke: #14161a; stroke-width: 2; }
+  #workday-chart text { fill: #6e7681; font: 9px "Segoe UI", system-ui, sans-serif; }
+  body.compact .wlabels { display: none; }
+  body.compact .wbar { margin: 6px 0 2px; }
   footer { flex: none; gap: 8px; padding: 6px 14px; background: #14161a; font-size: 10px; display: flex; justify-content: space-between; }
   #err, #terr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #err { color: #f85149; }
@@ -180,6 +199,15 @@
 
   <div class="sec full" style="margin-top:6px"><span data-i18n="w18">18 weken</span></div>
   <div id="cal" class="full"></div>
+
+  <div id="workday" class="hidden">
+    <div class="sec"><span data-i18n="workday">Werkdag</span><span id="w-end"></span></div>
+    <div class="daily-dash">
+      <div class="wbar" id="w-bar"></div>
+      <div class="wlabels"><span id="w-start"></span><span id="w-worked"></span></div>
+      <div id="workday-chart" class="full"></div>
+    </div>
+  </div>
 </main>
 <main id="stats" class="hidden">
   <div class="sec" style="margin-top:0"><span data-i18n="usage">Verbruik</span></div>
@@ -249,6 +277,7 @@ const I18N = {
     open_task: 'Openen', dismiss_task: 'Negeren',
     tab_live: 'Live', tab_stats: 'Statistieken',
     bar_title: 'Streepje = ideaal verbruik tot nu toe, verdeeld over werkdagen',
+    workday: 'Werkdag', w_done: 'klaar om', w_worked: 'gewerkt', w_started: 'start', w_overtime: 'overwerk',
     daily_budget: 'Dagbudget', left: 'nog beschikbaar', used: 'gebruikt', last_hour: 'laatste uur',
     today: 'vandaag', week: 'week', hour: 'uur', h8: '8 uur', w18: '18 weken',
     usage: 'Verbruik', avg_all: 'Gemiddeld per gebruiksdag (alles)', avg_7: 'Gemiddeld per gebruiksdag (7 dagen)',
@@ -282,6 +311,7 @@ const I18N = {
     open_task: 'Open', dismiss_task: 'Dismiss',
     tab_live: 'Live', tab_stats: 'Statistics',
     bar_title: 'Marker = ideal usage so far, spread over workdays',
+    workday: 'Workday', w_done: 'done at', w_worked: 'worked', w_started: 'start', w_overtime: 'overtime',
     daily_budget: 'Daily budget', left: 'left today', used: 'used', last_hour: 'last hour',
     today: 'today', week: 'week', hour: 'hour', h8: '8 hours', w18: '18 weeks',
     usage: 'Usage', avg_all: 'Average per active day (all)', avg_7: 'Average per active day (7 days)',
@@ -709,6 +739,122 @@ function renderPaceChart(s, st, targetId) {
   chart.replaceChildren(svg);
 }
 
+const svgNode = (tag, attrs, text) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  Object.entries(attrs).forEach(([name, value]) => node.setAttribute(name, value));
+  if (text) node.textContent = text;
+  return node;
+};
+
+const WORK_MS = 8 * 3600000;
+let workdayInfo = null;
+
+// Splits the day into work/break pieces from the start until the 8 working hours are reached.
+function workPlan(info) {
+  const lunchStart = new Date(info.start); lunchStart.setHours(12, 0, 0, 0);
+  const breaks = info.nonwork.map(([s, e]) => [Math.max(s, info.start), e]);
+  if (!info.lunchWorked && info.start < lunchStart.getTime()) breaks.push([lunchStart.getTime(), lunchStart.getTime() + 30 * 60000]);
+  breaks.sort((a, b) => a[0] - b[0]);
+  const pieces = [];
+  let cursor = info.start, remaining = WORK_MS;
+  for (const [s, e] of breaks) {
+    if (e <= cursor) continue;
+    const gap = s - cursor;
+    if (gap >= remaining) break;
+    if (gap > 0) { pieces.push({ from: cursor, to: s, work: true }); remaining -= gap; cursor = s; }
+    pieces.push({ from: cursor, to: e, work: false });
+    cursor = e;
+  }
+  pieces.push({ from: cursor, to: cursor + remaining, work: true });
+  const end = cursor + remaining;
+  // Past the planned end, keep adding work pieces (overtime) around the same breaks until now.
+  const now = Date.now();
+  if (now > end) {
+    cursor = end;
+    for (const [s, e] of breaks) {
+      if (e <= cursor || s >= now) continue;
+      if (s > cursor) pieces.push({ from: cursor, to: s, work: true, ot: true });
+      pieces.push({ from: Math.max(s, cursor), to: Math.min(e, now), work: false });
+      cursor = Math.min(e, now);
+    }
+    if (cursor < now) pieces.push({ from: cursor, to: now, work: true, ot: true });
+  }
+  return { pieces, start: info.start, end };
+}
+
+function renderWorkday() {
+  const box = $('workday');
+  if (!workdayInfo || !workdayInfo.start) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const { pieces, start, end } = workPlan(workdayInfo);
+  const now = Date.now(), span = pieces[pieces.length - 1].to - start;
+  const pct = (ms) => `${((ms - start) / span) * 100}%`;
+  const workedOf = (list) => list.filter((p) => p.work).reduce((s, p) => s + Math.max(0, Math.min(now, p.to) - p.from), 0);
+  const worked = workedOf(pieces);
+  const overtime = workedOf(pieces.filter((p) => p.ot));
+  const fmtDur = (ms) => { const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}${t('h')} ${pad(m % 60)}m`; };
+
+  $('w-end').textContent = `${t('w_done')} ${hhmm(end)}`;
+  $('w-start').textContent = `${t('w_started')} ${hhmm(start)}`;
+  $('w-worked').textContent = overtime
+    ? `${t('w_worked')} ${fmtDur(worked - overtime)} / 8${t('h')} · +${fmtDur(overtime)} ${t('w_overtime')}`
+    : `${t('w_worked')} ${fmtDur(worked)} / 8${t('h')}`;
+
+  const tick = (at) => el('i', { className: 'tick', style: `left:${at}` });
+  $('w-bar').replaceChildren(
+    ...pieces.map((p) => {
+      const seg = el('div', { className: `seg${p.work ? '' : ' off'}${p.ot ? ' ot' : ''}`, style: `left:${pct(p.from)};width:${((p.to - p.from) / span) * 100}%` });
+      if (p.work && now > p.from) seg.append(el('i', { style: `width:${Math.min(100, ((now - p.from) / (p.to - p.from)) * 100)}%` }));
+      return seg;
+    }),
+    tick('0%'), tick(pct(end)),
+  );
+
+  const width = 272, height = 82, left = 5, right = 5, top = 8, bottom = 15;
+  const maxWork = Math.max(WORK_MS, worked);
+  const x = (ms) => left + ((ms - start) / span) * (width - left - right);
+  const y = (workedMs) => top + (1 - workedMs / maxWork) * (height - top - bottom);
+  const base = height - bottom;
+  const doneLine = [`${x(start)},${y(0)}`], predictedLine = [], otLine = [];
+  let acc = 0, dot = null;
+  for (const p of pieces) {
+    const line = p.ot ? otLine : now >= p.to ? doneLine : predictedLine;
+    if (p.work) {
+      if (now > p.from && now < p.to) {
+        dot = [x(now), y(acc + now - p.from)];
+        if (p.ot) otLine.push(`${x(p.from)},${y(acc)}`, dot.join(','));
+        else { doneLine.push(`${x(p.from)},${y(acc)}`, dot.join(',')); predictedLine.push(dot.join(',')); }
+      } else line.push(`${x(p.from)},${y(acc)}`);
+      acc += p.to - p.from;
+    }
+    if (!(p.work && dot && now > p.from && now < p.to)) line.push(`${x(p.to)},${y(acc)}`);
+    else if (!p.ot) predictedLine.push(`${x(p.to)},${y(acc)}`);
+  }
+  if (!predictedLine.length) predictedLine.push(doneLine[doneLine.length - 1]);
+  if (otLine.length) otLine.unshift(`${x(end)},${y(WORK_MS)}`);
+  dot ||= [x(Math.min(now, start + span)), y(worked)];
+
+  const svg = svgNode('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img' });
+  svg.append(
+    ...pieces.filter((p) => !p.work).map((p) => svgNode('rect', { class: 'off', x: x(p.from), y: top, width: x(p.to) - x(p.from), height: base - top })),
+    svgNode('line', { class: 'axis', x1: left, x2: width - right, y1: base, y2: base }),
+    svgNode('line', { class: 'axis', x1: left, x2: width - right, y1: y(WORK_MS), y2: y(WORK_MS) }),
+    svgNode('polyline', { class: 'predicted', points: predictedLine.join(' ') }),
+    svgNode('polyline', { class: 'done', points: doneLine.join(' ') }),
+    ...(otLine.length ? [svgNode('polyline', { class: 'ot', points: otLine.join(' ') })] : []),
+    svgNode('line', { class: 'tick', x1: x(start), x2: x(start), y1: top - 4, y2: base + 3 }),
+    svgNode('line', { class: 'tick', x1: x(end), x2: x(end), y1: top - 4, y2: base + 3 }),
+    svgNode('circle', { class: 'now-dot', cx: dot[0], cy: dot[1], r: 3 }),
+    svgNode('text', { x: left, y: height - 1 }, hhmm(start)),
+    svgNode('text', { x: x(end), y: height - 1, 'text-anchor': otLine.length ? 'middle' : 'end' }, hhmm(end)),
+    svgNode('text', { x: left + 4, y: y(WORK_MS) - 1 }, `8${t('h')}`),
+  );
+  $('workday-chart').replaceChildren(svg);
+}
+
+const refreshWorkday = () => invoke('workday_info').then((info) => { workdayInfo = info; renderWorkday(); applyMode(); }).catch(showError);
+setInterval(refreshWorkday, 30 * 1000);
+
 const budgetPerDay = (st) => (settings.budgetBasis === 'total' ? st.budgetPerDayTotal : st.budgetPerDay);
 
 function renderLanding(s, st, hourSum) {
@@ -831,6 +977,7 @@ invoke('load_settings').catch(() => null).then((json) => {
   applyMode();
   poll();
   schedule();
+  refreshWorkday();
   invoke('list_tasks').then(setTasks).catch(showError).then(syncTasks);
 });
 </script>

@@ -21,6 +21,7 @@
   .person { display: flex; gap: 4px; }
   .person button:first-child { flex: 1; text-align: left; }
   .x { padding: 6px 8px; color: #8b949e; }
+  #nonwork { display: flex; align-items: center; gap: 6px; color: #8b949e; font-size: 12px; cursor: pointer; }
   #skip { margin-top: auto; align-self: flex-end; background: none; border: none; color: #8b949e; font-size: 12px; }
 </style>
 </head>
@@ -31,14 +32,16 @@
   <div class="grid" id="presets"></div>
   <div id="people"></div>
   <div class="row"><input id="custom"><button id="send">OK</button></div>
+  <div class="row" id="lunch-row" style="display:none"><button id="lunch-yes"></button><button id="lunch-no"></button></div>
+  <label id="nonwork"><input type="checkbox" id="nonwork-box"> <span id="nonwork-text"></span></label>
   <button id="skip"></button>
 </div>
 <script>
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
 const TEXT = {
-  nl: { title: 'Waar was je mee bezig?', away: 'Je was {t} weg.', restroom: 'Toilet', coffee: 'Koffie', lunch: 'Lunchpauze', assistance: 'Assistentie', custom: 'Iets anders…', person: 'Collega toevoegen…', skip: 'Overslaan' },
-  en: { title: 'What were you doing?', away: 'You were away for {t}.', restroom: 'Restroom', coffee: 'Coffee', lunch: 'Lunch break', assistance: 'Assistance', custom: 'Something else…', person: 'Add coworker…', skip: 'Skip' },
+  nl: { title: 'Waar was je mee bezig?', away: 'Je was {t} weg.', restroom: 'Toilet', coffee: 'Koffie', lunch: 'Lunchpauze', assistance: 'Assistentie', custom: 'Iets anders…', person: 'Collega toevoegen…', skip: 'Overslaan', nonwork: 'Niet-werktijd (grijs in werkdagbalk)', lunchTitle: 'Lunch voorbij', lunchAsk: 'Heb je doorgewerkt tijdens de lunch?', yes: 'Ja', no: 'Nee' },
+  en: { title: 'What were you doing?', away: 'You were away for {t}.', restroom: 'Restroom', coffee: 'Coffee', lunch: 'Lunch break', assistance: 'Assistance', custom: 'Something else…', person: 'Add coworker…', skip: 'Skip', nonwork: 'Non-working time (gray in workday bar)', lunchTitle: 'Lunch is over', lunchAsk: 'Did you work through lunch?', yes: 'Yes', no: 'No' },
 };
 let t = TEXT.nl;
 let colleagues = [];
@@ -50,7 +53,7 @@ const duration = (ms) => {
 };
 const finish = (kind, detail = '') => {
   $('card').classList.replace('in', 'out');
-  setTimeout(() => invoke('away_submit', { kind, detail }), 350);
+  setTimeout(() => invoke('away_submit', { kind, detail, nonWork: $('nonwork-box').checked }), 350);
 };
 const saveColleagues = () => invoke('away_set_colleagues', { names: colleagues });
 
@@ -107,6 +110,24 @@ Promise.all([
   $('title').textContent = t.title;
   $('sub').textContent = absence ? t.away.replace('{t}', duration(absence.end - absence.start)) : '';
   $('skip').textContent = t.skip;
+  $('nonwork-text').textContent = t.nonwork;
+  if (absence && absence.lunch) {
+    $('title').textContent = t.lunchTitle;
+    $('sub').textContent = t.lunchAsk;
+    for (const id of ['presets', 'people', 'nonwork', 'skip']) $(id).style.display = 'none';
+    $('custom').parentElement.style.display = 'none';
+    $('lunch-row').style.display = 'flex';
+    const answer = (worked) => {
+      $('card').classList.replace('in', 'out');
+      setTimeout(() => invoke('lunch_submit', { worked }), 350);
+    };
+    $('lunch-yes').textContent = t.yes;
+    $('lunch-no').textContent = t.no;
+    $('lunch-yes').onclick = () => answer(true);
+    $('lunch-no').onclick = () => answer(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => $('card').classList.add('in')));
+    return;
+  }
   for (const kind of ['restroom', 'coffee', 'lunch']) {
     const b = document.createElement('button');
     b.textContent = t[kind];

@@ -8,6 +8,7 @@ mod note;
 mod reminder;
 mod tasks;
 mod teams;
+mod workday;
 
 use chrono::{Datelike, Duration, Local, NaiveDate, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -70,6 +71,7 @@ fn open_db(app: &AppHandle) -> Result<Connection, String> {
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER);
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").map_err(|e| e.to_string())?;
     conn.execute_batch(tasks::SCHEMA).map_err(|e| e.to_string())?;
+    conn.execute_batch(workday::SCHEMA).map_err(|e| e.to_string())?;
     Ok(conn)
 }
 
@@ -348,7 +350,7 @@ pub fn run() {
             tray.build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![refresh, close_window, set_caffeine, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task, away::away_pending, away::away_submit, away::away_colleagues, away::away_set_colleagues, note::log_note])
+        .invoke_handler(tauri::generate_handler![refresh, close_window, set_caffeine, media_control, media_playing, start_dragging, layout::resize_window, load_settings, save_settings, list_tasks, sync_tasks, dismiss_task, open_task, away::away_pending, away::away_submit, away::away_colleagues, away::away_set_colleagues, away::lunch_submit, workday::workday_info, note::log_note])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
